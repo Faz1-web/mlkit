@@ -4,6 +4,7 @@ on:
   push:
     branches:
       - build/genai-sample-apk
+      - fix/open-prompt-multiturn-history
     paths:
       - ".github/workflows/build-genai-sample.yml"
       - "android/genai/**"
