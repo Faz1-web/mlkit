@@ -98,6 +98,8 @@ class OpenPromptActivity :
   private val MAX_TOOL_CALL_STEPS = 5
 
   private var generativeModel: GenerativeModel? = null
+  // Keeps ordinary chat turns in memory for the lifetime of this screen.
+  private val conversationHistory = mutableListOf<Content>()
   private lateinit var requestEditText: EditText
   private lateinit var sendButton: Button
   private lateinit var selectImageButton: ImageButton
@@ -600,17 +602,21 @@ class OpenPromptActivity :
       if (isAnyToolCallingEnabled) {
         refreshAvailableTools()
       }
-      val genRequest = createGenerateContentRequest(request)
+      val genRequest = withConversationHistory(createGenerateContentRequest(request))
       val result =
         if (streamingCallback != null) {
           checkNotNull(generativeModel).generateContent(genRequest, streamingCallback)
         } else {
           checkNotNull(generativeModel).generateContent(genRequest)
         }
-      if (useAppFunctionTools) {
-        return@future runFunctionCallingInference(genRequest, result)
-      }
-      resultToContentItems(result)
+      val responseItems =
+        if (useAppFunctionTools) {
+          runFunctionCallingInference(genRequest, result)
+        } else {
+          resultToContentItems(result)
+        }
+      rememberCompletedTurn(genRequest, result.candidates.firstOrNull()?.text.orEmpty())
+      responseItems
     }
   }
 
@@ -651,13 +657,15 @@ class OpenPromptActivity :
       }
     }
     return flow {
-      val genRequest = createGenerateContentRequest(request)
+      val genRequest = withConversationHistory(createGenerateContentRequest(request))
+      val streamedAnswer = StringBuilder()
       checkNotNull(generativeModel)
         .generateContentStream(genRequest)
         .map { result ->
           val candidate = result.candidates.firstOrNull()
           if (candidate != null) {
             val text = candidate.text
+            streamedAnswer.append(text)
             val finishReason = candidate.finishReason
             val formattedText =
               if (finishReason == Candidate.FinishReason.MAX_TOKENS) {
@@ -677,6 +685,30 @@ class OpenPromptActivity :
         }
         .filterNotNull()
         .collect { emit(it) }
+      rememberCompletedTurn(genRequest, streamedAnswer.toString())
+    }
+  }
+
+  private fun withConversationHistory(request: GenerateContentRequest): GenerateContentRequest {
+    if (conversationHistory.isEmpty()) return request
+    val allContents = conversationHistory.toList() + request.contents
+    return GenerateContentRequest.Builder(allContents).apply {
+      systemInstruction = request.systemInstruction
+      temperature = curTemperature
+      topK = curTopK
+      seed = curSeed
+      maxOutputTokens = curMaxOutputTokens
+      candidateCount = curCandidateCount
+      enableThinking = curEnableThinking
+      if (isAnyToolCallingEnabled) setTools(availableTools)
+    }.build()
+  }
+
+  private fun rememberCompletedTurn(request: GenerateContentRequest, answer: String) {
+    val userTurn = request.contents.lastOrNull() ?: return
+    conversationHistory.add(userTurn)
+    if (answer.isNotBlank()) {
+      conversationHistory.add(content(Content.Role.MODEL) { addPart(TextPart(answer)) })
     }
   }
 
