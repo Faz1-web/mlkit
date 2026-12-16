@@ -574,7 +574,7 @@ class OpenPromptActivity :
     }
     return lifecycleScope.future {
       if (useStructuredOutput) {
-        val genRequest = createGenerateContentRequest(request)
+        val genRequest = withConversationHistory(createGenerateContentRequest(request))
         val response =
           checkNotNull(generativeModel)
             .generateContent(
@@ -584,19 +584,8 @@ class OpenPromptActivity :
                 includeSchemaInPrompt = true,
               )
             )
+        rememberCompletedTurn(genRequest, response.candidates.firstOrNull()?.response.toString())
         return@future resultToContentItemsTyped(response)
-      }
-
-      if (request is ContentItem.TextItem && useDefaultConfig) {
-        // useDefaultConfig is used for the case where user wants to use utility function with
-        // default config values
-        val result =
-          if (streamingCallback != null) {
-            checkNotNull(generativeModel).generateContent(request.text, streamingCallback)
-          } else {
-            checkNotNull(generativeModel).generateContent(request.text)
-          }
-        return@future resultToContentItems(result)
       }
 
       if (isAnyToolCallingEnabled) {
@@ -625,37 +614,6 @@ class OpenPromptActivity :
       return flow { emit(ContentItem.TextItem.fromStreamingResponse(createCache(request))) }
     }
     val showThinking = GenerationConfigUtils.getShowThinking(applicationContext)
-    if (request is ContentItem.TextItem && useDefaultConfig) {
-      // useDefaultConfig is used for the case where user wants to use utility function with
-      // default config values
-      return flow {
-        checkNotNull(generativeModel)
-          .generateContentStream(request.text)
-          .map { result ->
-            val candidate = result.candidates.firstOrNull()
-            if (candidate != null) {
-              val text = candidate.text
-              val finishReason = candidate.finishReason
-              val formattedText =
-                if (finishReason == Candidate.FinishReason.MAX_TOKENS) {
-                  "$text\n(FinishReason: MAX_TOKENS)"
-                } else {
-                  text
-                }
-              ContentItem.TextItem.fromStreamingResponse(formattedText)
-            } else {
-              val thought = result.thoughtProcess.firstOrNull()
-              if (thought != null && showThinking) {
-                ContentItem.TextItem.fromStreamingThoughtResponse(thought.text)
-              } else {
-                null
-              }
-            }
-          }
-          .filterNotNull()
-          .collect { emit(it) }
-      }
-    }
     return flow {
       val genRequest = withConversationHistory(createGenerateContentRequest(request))
       val streamedAnswer = StringBuilder()
