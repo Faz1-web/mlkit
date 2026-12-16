@@ -647,6 +647,7 @@ class OpenPromptActivity :
     }
   }
 
+  @OptIn(ExperimentalGenAiApi::class)
   private fun withConversationHistory(request: GenerateContentRequest): GenerateContentRequest {
     if (conversationHistory.isEmpty()) return request
     val allContents = conversationHistory.toList() + request.contents
